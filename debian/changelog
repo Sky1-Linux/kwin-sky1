@@ -1,3 +1,11 @@
+kwin (4:6.5.4-3+sky1.1) unstable; urgency=medium
+
+  [ Sky1-Linux ]
+  * drm: deferred GPU retry and keep secondary GPUs with no outputs.
+  * logind: close inherited DRM fds before TakeDevice retry.
+
+ -- Sky1-Linux <sky1-linux@radxa.com>  Fri, 27 Feb 2026 13:50:44 +1100
+
 kwin (4:6.5.4-3) unstable; urgency=medium
 
   [ Aurélien COUDERC ]
