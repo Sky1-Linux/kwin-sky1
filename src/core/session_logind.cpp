@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDir>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusMessage>
@@ -171,14 +172,55 @@ std::expected<int, Session::Error> LogindSession::openRestricted(const QString &
     // major() and minor() macros return ints on FreeBSD instead of uints.
     message.setArguments({uint(major(st.st_rdev)), uint(minor(st.st_rdev))});
 
-    const QDBusMessage reply = QDBusConnection::systemBus().call(message);
+    QDBusMessage reply = QDBusConnection::systemBus().call(message);
     if (reply.type() == QDBusMessage::ErrorMessage) {
-        qCWarning(KWIN_CORE, "Failed to open %s device (%s)",
-                  qPrintable(fileName), qPrintable(reply.errorMessage()));
-        if (reply.errorName() == "System.Error.EBUSY") {
-            return std::unexpected(Error::EBusy);
-        } else {
-            return std::unexpected(Error::Other);
+        if (reply.errorName() == QStringLiteral("System.Error.EBUSY")) {
+            // Device already taken by this session (e.g. inherited from display
+            // manager). Release it, close any inherited fds holding DRM master,
+            // then retry TakeDevice.
+            qCDebug(KWIN_CORE, "Device %s already taken, releasing inherited fds and retrying",
+                    qPrintable(fileName));
+
+            // Release the device from logind's session tracking
+            QDBusMessage release = QDBusMessage::createMethodCall(s_serviceName, m_sessionPath,
+                                                                   s_sessionInterface,
+                                                                   QStringLiteral("ReleaseDevice"));
+            release.setArguments({uint(major(st.st_rdev)), uint(minor(st.st_rdev))});
+            QDBusConnection::systemBus().call(release);
+
+            // Close any inherited fds for this device that hold DRM master,
+            // preventing the new TakeDevice from acquiring master
+            QDir procFd(QStringLiteral("/proc/self/fd"));
+            const auto entries = procFd.entryList(QDir::NoDotAndDotDot);
+            for (const QString &entry : entries) {
+                bool ok;
+                int fd = entry.toInt(&ok);
+                if (!ok || fd <= 2) {
+                    continue;
+                }
+                struct stat fdStat;
+                if (fstat(fd, &fdStat) == 0 && fdStat.st_rdev == st.st_rdev) {
+                    qCDebug(KWIN_CORE, "Closing inherited fd %d for device %s",
+                            fd, qPrintable(fileName));
+                    close(fd);
+                }
+            }
+
+            // Retry TakeDevice
+            message = QDBusMessage::createMethodCall(s_serviceName, m_sessionPath,
+                                                      s_sessionInterface,
+                                                      QStringLiteral("TakeDevice"));
+            message.setArguments({uint(major(st.st_rdev)), uint(minor(st.st_rdev))});
+            reply = QDBusConnection::systemBus().call(message);
+        }
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            qCWarning(KWIN_CORE, "Failed to open %s device (%s)",
+                      qPrintable(fileName), qPrintable(reply.errorMessage()));
+            if (reply.errorName() == QStringLiteral("System.Error.EBUSY")) {
+                return std::unexpected(Error::EBusy);
+            } else {
+                return std::unexpected(Error::Other);
+            }
         }
     }
 
