@@ -81,6 +81,8 @@ public:
     void setRemoved();
     void setActive(bool active);
     bool isActive() const;
+    bool hasPendingHotplug() const;
+    void setPendingHotplug(bool pending);
 
     bool atomicModeSetting() const;
     bool addFB2ModifiersSupported() const;
@@ -162,6 +164,8 @@ private:
     bool m_isRemoved = false;
     bool m_isActive = true;
     bool m_forceModeset = false;
+    bool m_pendingHotplug = false;
+    int m_masterRetryCount = 0;
     bool m_forceLowBandwidthMode = false;
     clockid_t m_presentationClock;
     std::unique_ptr<EglDisplay> m_eglDisplay;

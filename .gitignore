@@ -5,3 +5,14 @@ obj-*/
 *.dsc
 *.tar.xz
 *.tar.gz
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.debhelper
+debian/*.substvars
+debian/kwin-common/
+debian/kwin-data/
+debian/kwin-dev/
+debian/kwin-wayland/
+debian/libkwin6/
+debian/tmp/

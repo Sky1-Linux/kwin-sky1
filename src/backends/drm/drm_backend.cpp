@@ -238,9 +238,17 @@ void DrmBackend::handleUdevEvent()
             if (!gpu) {
                 gpu = addGpu(device->devNode());
             }
-            if (gpu && gpu->isActive()) {
-                qCDebug(KWIN_DRM) << "Received change event for monitored drm device" << gpu->drmDevice()->path();
-                updateOutputs();
+            if (gpu) {
+                if (gpu->isActive()) {
+                    qCDebug(KWIN_DRM) << "Received change event for monitored drm device" << gpu->drmDevice()->path();
+                    updateOutputs();
+                } else {
+                    // GPU is currently inactive (e.g., during VT switch or
+                    // fbcon interference). Queue the hotplug so it's processed
+                    // when the GPU becomes active via deviceResumed.
+                    qCDebug(KWIN_DRM) << "Queuing change event for inactive GPU" << gpu->drmDevice()->path();
+                    gpu->setPendingHotplug(true);
+                }
             }
         }
     }

@@ -744,6 +744,7 @@ void DrmGpu::setActive(bool active)
     if (m_isActive != active) {
         m_isActive = active;
         if (active) {
+            m_masterRetryCount = 0;
             for (const DrmOutput *output : std::as_const(m_drmOutputs)) {
                 output->renderLoop()->uninhibit();
             }
@@ -752,6 +753,13 @@ void DrmGpu::setActive(bool active)
                 if (!atomicModeSetting()) {
                     output->pipeline()->forceLegacyModeset();
                 }
+            }
+            if (m_pendingHotplug) {
+                // A connector change event arrived while the GPU was inactive.
+                // Force a modeset so the new connector state is picked up.
+                m_pendingHotplug = false;
+                m_forceModeset = true;
+                qCDebug(KWIN_DRM) << "Processing deferred hotplug on GPU" << this;
             }
         } else {
             for (const DrmOutput *output : std::as_const(m_drmOutputs)) {
@@ -765,6 +773,16 @@ void DrmGpu::setActive(bool active)
 bool DrmGpu::isActive() const
 {
     return m_isActive;
+}
+
+bool DrmGpu::hasPendingHotplug() const
+{
+    return m_pendingHotplug;
+}
+
+void DrmGpu::setPendingHotplug(bool pending)
+{
+    m_pendingHotplug = pending;
 }
 
 bool DrmGpu::needsModeset() const
@@ -827,12 +845,30 @@ void DrmGpu::doModeset()
             pipeline->resetModesetPresentPending();
         }
     }
-    m_forceModeset = false;
     if (err == DrmPipeline::Error::None) {
+        m_forceModeset = false;
+        m_masterRetryCount = 0;
         for (const auto &[pipeline, frame] : m_pendingModesetFrames) {
             frame->presented(std::chrono::steady_clock::now().time_since_epoch(), PresentationMode::VSync);
         }
+    } else if (err == DrmPipeline::Error::NoPermission) {
+        // DRM master temporarily lost (e.g., fbcon interference during
+        // hotplug). Keep m_forceModeset set and retry with backoff —
+        // master may be restored by logind's ResumeDevice signal.
+        m_forceModeset = true;
+        if (m_masterRetryCount < 10) {
+            const int delay = std::min(200 * (1 << m_masterRetryCount), 3000);
+            m_masterRetryCount++;
+            qCWarning(KWIN_DRM) << "Modeset failed (no permission) on GPU" << this
+                                << "- retry" << m_masterRetryCount << "in" << delay << "ms";
+            QTimer::singleShot(delay, m_platform, &DrmBackend::updateOutputs);
+        } else {
+            qCWarning(KWIN_DRM) << "Giving up modeset retry on GPU" << this;
+            m_forceModeset = false;
+            m_masterRetryCount = 0;
+        }
     } else {
+        m_forceModeset = false;
         if (err != DrmPipeline::Error::FramePending) {
             QTimer::singleShot(0, m_platform, &DrmBackend::updateOutputs);
         }
