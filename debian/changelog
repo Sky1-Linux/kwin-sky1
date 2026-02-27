@@ -1,3 +1,13 @@
+kwin (4:6.5.4-3+sky1.2) unstable; urgency=medium
+
+  [ Sky1-Linux ]
+  * drm: robust hotplug handling during DRM master loss.
+    - Retry modeset with exponential backoff on EACCES (fbcon interference).
+    - Queue hotplug events for inactive GPUs, process on resume.
+    - Preserve m_forceModeset flag on permission errors.
+
+ -- Sky1-Linux <sky1-linux@radxa.com>  Fri, 27 Feb 2026 14:58:49 +1100
+
 kwin (4:6.5.4-3+sky1.1) unstable; urgency=medium
 
   [ Sky1-Linux ]
