@@ -248,6 +248,14 @@ void DrmBackend::handleUdevEvent()
                     // when the GPU becomes active via deviceResumed.
                     qCDebug(KWIN_DRM) << "Queuing change event for inactive GPU" << gpu->drmDevice()->path();
                     gpu->setPendingHotplug(true);
+                    // fbcon's deferred setup can steal the VT when it creates a
+                    // framebuffer on the newly connected display. Request our
+                    // VT back so logind resumes the devices and we can process
+                    // the queued hotplug.
+                    if (!m_session->isActive() && m_session->terminal() > 0) {
+                        qCDebug(KWIN_DRM) << "Session inactive after hotplug, requesting VT" << m_session->terminal();
+                        m_session->switchTo(m_session->terminal());
+                    }
                 }
             }
         }

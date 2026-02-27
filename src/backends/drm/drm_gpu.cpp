@@ -853,14 +853,21 @@ void DrmGpu::doModeset()
         }
     } else if (err == DrmPipeline::Error::NoPermission) {
         // DRM master temporarily lost (e.g., fbcon interference during
-        // hotplug). Keep m_forceModeset set and retry with backoff —
-        // master may be restored by logind's ResumeDevice signal.
+        // hotplug). Keep m_forceModeset set so the next updateOutputs()
+        // retries. Request our VT back — logind will send ResumeDevice
+        // signals which reactivate GPUs and trigger updateOutputs().
         m_forceModeset = true;
-        if (m_masterRetryCount < 10) {
-            const int delay = std::min(200 * (1 << m_masterRetryCount), 3000);
+        m_pendingHotplug = true;
+        auto *session = m_platform->session();
+        if (session && !session->isActive() && session->terminal() > 0) {
+            qCWarning(KWIN_DRM) << "Modeset failed (no permission) on GPU" << this
+                                << "- requesting VT" << session->terminal();
+            session->switchTo(session->terminal());
+        } else if (m_masterRetryCount < 5) {
+            const int delay = std::min(200 * (1 << m_masterRetryCount), 2000);
             m_masterRetryCount++;
             qCWarning(KWIN_DRM) << "Modeset failed (no permission) on GPU" << this
-                                << "- retry" << m_masterRetryCount << "in" << delay << "ms";
+                                << "- session active, retry" << m_masterRetryCount << "in" << delay << "ms";
             QTimer::singleShot(delay, m_platform, &DrmBackend::updateOutputs);
         } else {
             qCWarning(KWIN_DRM) << "Giving up modeset retry on GPU" << this;
