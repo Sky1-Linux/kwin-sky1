@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QSize>
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <memory>
 #include <sys/types.h>
@@ -93,6 +94,8 @@ private:
     std::vector<std::unique_ptr<DrmGpu>> m_gpus;
     QList<DrmVirtualOutput *> m_virtualOutputs;
     DrmRenderBackend *m_renderBackend = nullptr;
+    QStringList m_pendingGpus;
+    QTimer m_pendingGpuTimer;
 };
 
 }

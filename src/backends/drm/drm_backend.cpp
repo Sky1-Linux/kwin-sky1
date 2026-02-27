@@ -108,6 +108,29 @@ bool DrmBackend::initialize()
             updateOutputs();
         }
     });
+    // Deferred GPU retry timer for devices that were busy at startup
+    m_pendingGpuTimer.setInterval(1000);
+    connect(&m_pendingGpuTimer, &QTimer::timeout, this, [this]() {
+        QStringList remaining;
+        for (const QString &fileName : std::as_const(m_pendingGpus)) {
+            struct stat st;
+            if (stat(fileName.toLocal8Bit(), &st) == 0 && findGpu(st.st_rdev)) {
+                continue; // already added
+            }
+            if (addGpu(fileName)) {
+                qCDebug(KWIN_DRM) << "Deferred GPU add succeeded for" << fileName;
+                updateOutputs();
+            } else if (m_pendingGpus.contains(fileName)) {
+                // addGpu re-added it to m_pendingGpus on EBUSY
+                remaining.append(fileName);
+            }
+        }
+        m_pendingGpus = remaining;
+        if (m_pendingGpus.isEmpty()) {
+            m_pendingGpuTimer.stop();
+        }
+    });
+
     connect(m_session, &Session::awoke, this, [this]() {
         // some drivers for old GPUs have problems after suspend, which
         // triggering a modeset works around.
@@ -226,17 +249,18 @@ void DrmBackend::handleUdevEvent()
 DrmGpu *DrmBackend::addGpu(const QString &fileName)
 {
     std::expected<int, Session::Error> fd = m_session->openRestricted(fileName);
-    QElapsedTimer timer;
-    timer.start();
-    // Switching between sessions / drm masters seems to be racy in some situations.
-    // Lacking a proper solution for that, retry opening the node for up to 5s.
-    while (!fd.has_value() && fd.error() == Session::Error::EBusy && timer.durationElapsed() < 5s) {
-        qCDebug(KWIN_DRM, "Retrying openRestricted(%s)", qPrintable(fileName));
-        std::this_thread::sleep_for(100ms);
-        fd = m_session->openRestricted(fileName);
-    }
     if (!fd.has_value()) {
-        qCWarning(KWIN_DRM, "Failed to open drm device %s", qPrintable(fileName));
+        if (fd.error() == Session::Error::EBusy) {
+            if (!m_pendingGpus.contains(fileName)) {
+                qCDebug(KWIN_DRM, "Device %s is busy, deferring", qPrintable(fileName));
+                m_pendingGpus.append(fileName);
+                if (!m_pendingGpuTimer.isActive()) {
+                    m_pendingGpuTimer.start();
+                }
+            }
+        } else {
+            qCWarning(KWIN_DRM, "Failed to open drm device %s", qPrintable(fileName));
+        }
         return nullptr;
     }
 
@@ -330,7 +354,7 @@ void DrmBackend::updateOutputs()
 
     for (auto it = m_gpus.begin(); it != m_gpus.end();) {
         DrmGpu *gpu = it->get();
-        if (gpu->isRemoved() || (gpu != primaryGpu() && gpu->drmOutputs().isEmpty())) {
+        if (gpu->isRemoved()) {
             qCDebug(KWIN_DRM) << "Removing GPU" << it->get();
             const std::unique_ptr<DrmGpu> keepAlive = std::move(*it);
             it = m_gpus.erase(it);
